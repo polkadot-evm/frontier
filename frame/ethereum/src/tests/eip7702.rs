@@ -378,6 +378,54 @@ fn eip7702_transaction_with_empty_authorization_list_fails() {
 }
 
 #[test]
+fn eip7702_transaction_with_contract_creation_fails() {
+	let (pairs, mut ext) = new_test_ext_with_initial_balance(2, 10_000_000_000_000);
+	let alice = &pairs[0];
+
+	ext.execute_with(|| {
+		let contract_address =
+			H160::from_str("0x1000000000000000000000000000000000000001").unwrap();
+		let authorization =
+			create_authorization_tuple(ChainId::get(), contract_address, 0, &alice.private_key);
+
+		let transaction = eip7702_transaction_unsigned(
+			U256::zero(),
+			U256::from(0x100000),
+			TransactionAction::Create, // Contract creation
+			U256::zero(),
+			hex::decode(SIMPLE_CONTRACT_CREATION).unwrap(),
+			vec![authorization],
+		)
+		.sign(&alice.private_key, Some(ChainId::get()));
+
+		let call = crate::Call::<Test>::transact { transaction };
+		let source = call.check_self_contained().unwrap().unwrap();
+
+		// Validation should fail in the pool
+		assert_eq!(
+			call.validate_self_contained(&source, &call.get_dispatch_info(), 0)
+				.unwrap(),
+			Err(TransactionValidityError::Invalid(
+				InvalidTransaction::Custom(
+					fp_evm::TransactionValidationError::SetCodeTransactionCreate as u8
+				)
+			))
+		);
+
+		// And in the block
+		assert_eq!(
+			call.pre_dispatch_self_contained(&source, &call.get_dispatch_info(), 0)
+				.unwrap(),
+			Err(TransactionValidityError::Invalid(
+				InvalidTransaction::Custom(
+					fp_evm::TransactionValidationError::SetCodeTransactionCreate as u8
+				)
+			))
+		);
+	});
+}
+
+#[test]
 fn eip7702_transaction_execution() {
 	let (pairs, mut ext) = new_test_ext_with_initial_balance(2, 10_000_000_000_000);
 	let alice = &pairs[0];

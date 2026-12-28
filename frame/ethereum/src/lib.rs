@@ -1185,6 +1185,11 @@ impl From<TransactionValidationError> for InvalidTransactionWrapper {
 					TransactionValidationError::TransactionGasLimitExceedsCap as u8,
 				))
 			}
+			TransactionValidationError::SetCodeTransactionCreate => {
+				InvalidTransactionWrapper(InvalidTransaction::Custom(
+					TransactionValidationError::SetCodeTransactionCreate as u8,
+				))
+			}
 			TransactionValidationError::UnknownError => InvalidTransactionWrapper(
 				InvalidTransaction::Custom(TransactionValidationError::UnknownError as u8),
 			),

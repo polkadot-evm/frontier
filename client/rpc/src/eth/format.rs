@@ -53,6 +53,9 @@ impl Geth {
 					VError::InvalidFeeInput => "invalid fee input".into(),
 					VError::EmptyAuthorizationList => "authorization list cannot be empty".into(),
 					VError::AuthorizationListTooLarge => "authorization list too large".into(),
+					VError::SetCodeTransactionCreate => {
+						"EIP-7702 transaction cannot be used to create contract".into()
+					}
 					_ => "transaction validation error".into(),
 				},
 				_ => "unknown error".into(),
