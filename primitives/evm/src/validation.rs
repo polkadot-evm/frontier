@@ -108,6 +108,11 @@ pub enum TransactionValidationError {
 	/// The transaction gas limit exceeds the configured per-transaction cap.
 	/// This cap is independent of the block gas limit and applies to all transactions.
 	TransactionGasLimitExceedsCap,
+	/// EIP-7702 transaction is a contract creation
+	///
+	/// According to EIP-7702 specification, the destination of a set code transaction
+	/// must be an address, it cannot be a contract creation.
+	SetCodeTransactionCreate,
 }
 
 impl<'config, E: From<TransactionValidationError>> CheckEvmTransaction<'config, E> {
@@ -293,8 +298,9 @@ impl<'config, E: From<TransactionValidationError>> CheckEvmTransaction<'config, 
 	/// # EIP-7702 Validation Rules
 	///
 	/// ## Authorization List Requirements (when `is_eip7702` is true):
-	/// 1. **Non-empty**: Authorization list cannot be empty (per EIP-7702 spec)
-	/// 2. **Size limit**: Maximum 255 authorizations (DoS protection)
+	/// 1. **Destination**: Transaction cannot be a contract creation (per EIP-7702 spec)
+	/// 2. **Non-empty**: Authorization list cannot be empty (per EIP-7702 spec)
+	/// 3. **Size limit**: Maximum 255 authorizations (DoS protection)
 	///
 	/// ## EVM-level Validation (handled by `evm`/`ethereum` crates):
 	/// - Authorization signature verification
@@ -304,6 +310,11 @@ impl<'config, E: From<TransactionValidationError>> CheckEvmTransaction<'config, 
 	///
 	pub fn with_eip7702_authorization_list(&self, is_eip7702: bool) -> Result<&Self, E> {
 		if is_eip7702 {
+			// EIP-7702 validation: Check that the transaction is not a contract creation
+			if self.transaction.to.is_none() {
+				return Err(TransactionValidationError::SetCodeTransactionCreate.into());
+			}
+
 			// EIP-7702 validation: Check if authorization list is empty
 			// According to EIP-7702 specification: "The transaction is also considered invalid when the length of authorization_list is zero."
 			if self.transaction.authorization_list.is_empty() {
@@ -341,6 +352,7 @@ mod tests {
 		EmptyAuthorizationList,
 		AuthorizationListTooLarge,
 		TransactionGasLimitExceedsCap,
+		SetCodeTransactionCreate,
 		UnknownError,
 	}
 
@@ -367,6 +379,9 @@ mod tests {
 				}
 				TransactionValidationError::TransactionGasLimitExceedsCap => {
 					TestError::TransactionGasLimitExceedsCap
+				}
+				TransactionValidationError::SetCodeTransactionCreate => {
+					TestError::SetCodeTransactionCreate
 				}
 				TransactionValidationError::UnknownError => TestError::UnknownError,
 			}
@@ -1054,6 +1069,44 @@ mod tests {
 		let res = validator.with_eip7702_authorization_list(true);
 		assert!(res.is_err());
 		assert_eq!(res.unwrap_err(), TestError::AuthorizationListTooLarge);
+	}
+
+	#[test]
+	fn validate_eip7702_contract_creation_fails() {
+		let validator = CheckEvmTransaction::<TestError>::new(
+			CheckEvmTransactionConfig {
+				evm_config: &crate::EVM_CONFIG,
+				block_gas_limit: U256::from(1_000_000u64),
+				transaction_gas_limit: Some(MAX_TRANSACTION_GAS_LIMIT),
+				base_fee: U256::from(1_000_000_000u128),
+				chain_id: 42u64,
+				is_transactional: true,
+				allow_unprotected_txs: false,
+			},
+			CheckEvmTransactionInput {
+				chain_id: Some(42u64),
+				to: None, // Contract creation
+				input: vec![],
+				nonce: U256::zero(),
+				gas_limit: U256::from(21_000u64),
+				gas_price: None,
+				max_fee_per_gas: Some(U256::from(1_000_000_000u128)),
+				max_priority_fee_per_gas: Some(U256::from(1_000_000_000u128)),
+				value: U256::zero(),
+				access_list: vec![],
+				authorization_list: vec![(U256::from(42u64), H160::default(), U256::zero(), None)],
+			},
+			None,
+			None,
+		);
+
+		let res = validator.with_eip7702_authorization_list(true);
+		assert!(res.is_err());
+		assert_eq!(res.unwrap_err(), TestError::SetCodeTransactionCreate);
+
+		// Contract creation is still valid for non-EIP-7702 transactions
+		let res = validator.with_eip7702_authorization_list(false);
+		assert!(res.is_ok());
 	}
 
 	#[test]
